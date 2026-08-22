@@ -406,26 +406,13 @@ namespace VPET.Evian.Sleep
             try
             {
                 RefreshLLMAvailability();
-                var plugin = GetVPetLLMPlugin();
-                if (!LLMCheck || plugin is not global::VPetLLM.VPetLLM llmPlugin)
-                {
-                    MW.Main.Say(fallback);
-                    return;
-                }
-                if (llmPlugin.ChatCore is null)
-                {
-                    MW.Main.Say(fallback);
-                    return;
-                }
-                if (DateTime.UtcNow - lastLLMRequestUtc < TimeSpan.FromMinutes(15))
+                if (!LLMCheck)
                 {
                     MW.Main.Say(fallback);
                     return;
                 }
 
-                var prompt = $"请根据桌宠当前状态生成一句简短、自然、可爱的中文自动对话。困意值为 {Value:F1}/100，困意状态为 {state}，桌宠当前处于 {MW.Main.State}。只输出要对主人说的话，不要解释，不要使用引号。";
-                lastLLMRequestUtc = DateTime.UtcNow;
-                var response = await llmPlugin.SendChat(prompt).ConfigureAwait(false);
+                var response = await RequestVPetLLMResponseAsync(state).ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(response) || response.StartsWith("Error:", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException($"VPetLLM 返回异常结果：{response ?? "<null>"}");
             }
@@ -437,6 +424,20 @@ namespace VPET.Evian.Sleep
             {
                 llmRequestGate.Release();
             }
+        }
+
+        // Keep all VPetLLM type references out of SpeakStateAsync so it can run without VPetLLM.dll.
+        private async Task<string?> RequestVPetLLMResponseAsync(State state)
+        {
+            var plugin = GetVPetLLMPlugin();
+            if (plugin is not global::VPetLLM.VPetLLM llmPlugin || llmPlugin.ChatCore is null)
+                return null;
+            if (DateTime.UtcNow - lastLLMRequestUtc < TimeSpan.FromMinutes(15))
+                return null;
+
+            var prompt = $"请根据桌宠当前状态生成一句简短、自然、可爱的中文自动对话。困意值为 {Value:F1}/100，困意状态为 {state}，桌宠当前处于 {MW.Main.State}。只输出要对主人说的话，不要解释，不要使用引号。";
+            lastLLMRequestUtc = DateTime.UtcNow;
+            return await llmPlugin.SendChat(prompt).ConfigureAwait(false);
         }
         public winSetting? winSetting;
         public override void Setting()
