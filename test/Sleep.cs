@@ -2,6 +2,8 @@
 using LinePutScript.Localization.WPF;
 using Panuon.WPF.UI;
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -13,7 +15,7 @@ namespace VPET.Evian.Sleep
 {
     public class Variable 
     {
-        public string Name { get; set; }
+        public string Name { get; set; } = string.Empty;
         /// <summary>
         /// 初始体力上限
         /// </summary>
@@ -146,6 +148,14 @@ namespace VPET.Evian.Sleep
         private double FoodChange = 0;
         private bool FoodErr = false;
         private bool FoodErrMax = false;
+        public bool LLMCheck { get; private set; }
+        public bool LLMEnable = false;
+        private readonly SemaphoreSlim llmRequestGate = new(1, 1);
+        private DateTime lastUpdateUtc;
+        private DateTime lastLLMRequestUtc = DateTime.MinValue;
+        private bool schedulePausedBySleep;
+        private bool autoWorkPausedBySleep;
+        private MainPlugin? pausedAutoWorkPlugin;
         /// <summary>
         /// 文本文档
         /// </summary>
@@ -202,6 +212,8 @@ namespace VPET.Evian.Sleep
             {
                 MW.GameSavesData["Sleep"][(gdbe)"SleepHour"] = SleepHour;
             }
+            if (!string.IsNullOrEmpty(MW.GameSavesData["Sleep"].GetString("LLMEnable")))
+                LLMEnable = MW.GameSavesData["Sleep"][(gbol)"LLMEnable"];
             ///添加列表项
             MenuItem modset = MW.Main.ToolBar.MenuMODConfig;
             modset.Visibility = Visibility.Visible;
@@ -239,9 +251,30 @@ namespace VPET.Evian.Sleep
             }
             variable.SetNow((1 - Value / 100) * variable.GetSM());
             LastValue = Value;
+            lastUpdateUtc = DateTime.UtcNow;
             mmain = MW.Main;
             MW.Event_TakeItem += MTakeItemEvent;
             ///base.LoadPlugin();
+        }
+
+        public override void GameLoaded()
+        {
+            RefreshLLMAvailability();
+        }
+
+        public void RefreshLLMAvailability()
+        {
+            var plugin = GetVPetLLMPlugin();
+            var apiName = MW.TalkBoxCurr?.APIName ?? "<none>";
+            LLMCheck = plugin is not null
+                && string.Equals(apiName, "VPetLLM", StringComparison.OrdinalIgnoreCase);
+            if (!LLMCheck)
+                LLMEnable = false;
+        }
+
+        private MainPlugin? GetVPetLLMPlugin()
+        {
+            return MW.Plugins.FirstOrDefault(x => x.PluginName.Equals("VPetLLM", StringComparison.OrdinalIgnoreCase));
         }
         public void MTakeItemEvent(Food food)
         {
@@ -261,9 +294,14 @@ namespace VPET.Evian.Sleep
         }
         private void MUItimer(object? sender, EventArgs e)
         {
+            var now = DateTime.UtcNow;
+            var elapsedSeconds = (now - lastUpdateUtc).TotalSeconds;
+            lastUpdateUtc = now;
+            if (elapsedSeconds <= 0 || elapsedSeconds > 300)
+                elapsedSeconds = 5;
             if(Mode)
             {
-                ChangeStrengthTrue(mmain);
+                ChangeStrengthTrue(mmain, elapsedSeconds);
             }
             else
             {
@@ -271,6 +309,7 @@ namespace VPET.Evian.Sleep
             }
             SleepyChangeUI(mmain);
             StrengthFunctionUI(mmain);
+            SynchronizeAutomationForSleep();
             Punish();
         }
         private void Punish()
@@ -329,19 +368,77 @@ namespace VPET.Evian.Sleep
                 Random random = new Random(DateTime.Now.Nanosecond);
                 var rand = random.Next();
 
-                switch (mstate)
-                {
-                    case State.NSleepy: if (mnostext.Count == 0) return; MW.Main.Say(mnostext[rand % mnostext.Count].TranslateText); break;
-                    case State.LSleepy: if (mlstext.Count == 0) return; MW.Main.Say(mlstext[rand % mlstext.Count].TranslateText); break;
-                    case State.MSleepy: if (mmstext.Count == 0) return; MW.Main.Say(mmstext[rand % mmstext.Count].TranslateText); break;
-                    case State.HSleepy: if (mhstext.Count == 0) return; MW.Main.Say(mhstext[rand % mhstext.Count].TranslateText); break;
-                    case State.NSleep: if (mnestext.Count == 0) return; MW.Main.Say(mnestext[rand % mnestext.Count].TranslateText); break;
-                    case State.Sleep: if (msltext.Count == 0) return; MW.Main.Say(msltext[rand % msltext.Count].TranslateText); break;
-                };
+                var fallback = GetStateText(mstate, rand);
+                if (!string.IsNullOrWhiteSpace(fallback))
+                    _ = SpeakStateAsync(mstate, fallback);
                 /**********说话部分代码实现**************/
             }
         }
-        public winSetting winSetting;
+
+        private string GetStateText(State state, int random)
+        {
+            var texts = state switch
+            {
+                State.NSleepy => mnostext,
+                State.LSleepy => mlstext,
+                State.MSleepy => mmstext,
+                State.HSleepy => mhstext,
+                State.NSleep => mnestext,
+                State.Sleep => msltext,
+                _ => new List<ClickText>()
+            };
+            return texts.Count == 0 ? string.Empty : texts[random % texts.Count].TranslateText;
+        }
+
+        private async Task SpeakStateAsync(State state, string fallback)
+        {
+            if (!LLMCheck || !LLMEnable)
+            {
+                MW.Main.Say(fallback);
+                return;
+            }
+
+            if (!await llmRequestGate.WaitAsync(0).ConfigureAwait(false))
+            {
+                MW.Main.Say(fallback);
+                return;
+            }
+            try
+            {
+                RefreshLLMAvailability();
+                var plugin = GetVPetLLMPlugin();
+                if (!LLMCheck || plugin is not global::VPetLLM.VPetLLM llmPlugin)
+                {
+                    MW.Main.Say(fallback);
+                    return;
+                }
+                if (llmPlugin.ChatCore is null)
+                {
+                    MW.Main.Say(fallback);
+                    return;
+                }
+                if (DateTime.UtcNow - lastLLMRequestUtc < TimeSpan.FromMinutes(15))
+                {
+                    MW.Main.Say(fallback);
+                    return;
+                }
+
+                var prompt = $"请根据桌宠当前状态生成一句简短、自然、可爱的中文自动对话。困意值为 {Value:F1}/100，困意状态为 {state}，桌宠当前处于 {MW.Main.State}。只输出要对主人说的话，不要解释，不要使用引号。";
+                lastLLMRequestUtc = DateTime.UtcNow;
+                var response = await llmPlugin.SendChat(prompt).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(response) || response.StartsWith("Error:", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"VPetLLM 返回异常结果：{response ?? "<null>"}");
+            }
+            catch
+            {
+                _ = Application.Current.Dispatcher.BeginInvoke(new Action(() => MW.Main.Say(fallback)));
+            }
+            finally
+            {
+                llmRequestGate.Release();
+            }
+        }
+        public winSetting? winSetting;
         public override void Setting()
         {
             if (winSetting == null)
@@ -428,42 +525,43 @@ namespace VPET.Evian.Sleep
         /// <summary>
         /// 改变困意值
         /// </summary>
-        private void ChangeStrengthTrue(Main main)
+        private void ChangeStrengthTrue(Main main, double elapsedSeconds)
         {
             if (!MW.Core.Controller.EnableFunction)
             {
                 return;
             }
+            var elapsedHours = elapsedSeconds / 3600.0;
             var delnum = 0.0;
             if (MW.Main.State == Main.WorkingState.Nomal)
             {
-                delnum = 5 / (36 * AwakeHour);
+                delnum = 100 * elapsedHours / AwakeHour;
             }
             else if (MW.Main.State == Main.WorkingState.Sleep)
             {
-                delnum = -5 / (36 * SleepHour);
+                delnum = -100 * elapsedHours / SleepHour;
             }
             else if (MW.Main.State == Main.WorkingState.Work && MW.Main.NowWork.Type != GraphHelper.Work.WorkType.Play)
             {
                 var SCWork = 1.0 * (Math.Abs(MW.Main.NowWork.Feeling) + MW.Main.NowWork.StrengthDrink + MW.Main.NowWork.StrengthFood) / 3;
-                SCWork *= 5 / (36 * AwakeHour) / 600;
-                delnum = SCWork + 5 / (36 * AwakeHour);
+                SCWork *= 100 * elapsedHours / AwakeHour / 600;
+                delnum = SCWork + 100 * elapsedHours / AwakeHour;
             }
             else if (MW.Main.State == Main.WorkingState.Work && MW.Main.NowWork.Type == GraphHelper.Work.WorkType.Play)
             {
                 var SCWork = 1.0 * (-Math.Abs(MW.Main.NowWork.Feeling) + MW.Main.NowWork.StrengthDrink + MW.Main.NowWork.StrengthFood) / 3;
-                SCWork *= 5 / (36 * AwakeHour) / 600;
-                delnum = SCWork + 5 / (36 * AwakeHour);
+                SCWork *= 100 * elapsedHours / AwakeHour / 600;
+                delnum = SCWork + 100 * elapsedHours / AwakeHour;
             }
             if (MW.Main.State == Main.WorkingState.Sleep)
             {
-                delnum += FoodChange / 160 / SleepHour;
-                FoodChange -= FoodChange / 480 / SleepHour;
+                delnum += FoodChange * elapsedHours / 160 / SleepHour;
+                FoodChange -= FoodChange * elapsedHours / 480 / SleepHour;
             }
             else
             {
-                delnum -= FoodChange / 32 /AwakeHour;
-                FoodChange -= FoodChange / 96 /AwakeHour;
+                delnum -= FoodChange * elapsedHours / 32 / AwakeHour;
+                FoodChange -= FoodChange * elapsedHours / 96 / AwakeHour;
             }
             Value += delnum;
             if(Value < 0)
@@ -503,7 +601,6 @@ namespace VPET.Evian.Sleep
                 var SCWork = 1.0 * (-Math.Abs(MW.Main.NowWork.Feeling) + MW.Main.NowWork.StrengthDrink + MW.Main.NowWork.StrengthFood) / 3;
                 StrengthChange(-(timepass * (1 + ransub) + SCWork * worlvalue));
             }
-            var delnum = 0.0;
             if (MW.Main.State == Main.WorkingState.Sleep)
             {
                 StrengthChange(-FoodChange / 16 / 5 / variable.GetMul());
@@ -525,6 +622,65 @@ namespace VPET.Evian.Sleep
         {
             StrengthFunction(0.05);
             AutoSleep();
+        }
+
+        private void SynchronizeAutomationForSleep()
+        {
+            if (MW.Main.State == Main.WorkingState.Sleep)
+            {
+                PauseAutomationForSleep();
+                return;
+            }
+
+            ResumeAutomationAfterSleep();
+        }
+
+        private void PauseAutomationForSleep()
+        {
+            if (!schedulePausedBySleep && MW.ScheduleTask.IsOn)
+            {
+                MW.ScheduleTask.Stop();
+                schedulePausedBySleep = true;
+            }
+
+            if (autoWorkPausedBySleep)
+                return;
+
+            var autoWorkPlugin = MW.Plugins.FirstOrDefault(x => x.PluginName.Equals("AutoWork", StringComparison.OrdinalIgnoreCase));
+            var setting = autoWorkPlugin?.GetType().GetField("Set")?.GetValue(autoWorkPlugin)
+                ?? autoWorkPlugin?.GetType().GetProperty("Set")?.GetValue(autoWorkPlugin);
+            var enable = setting?.GetType().GetProperty("Enable");
+            if (enable?.GetValue(setting) is true)
+            {
+                enable.SetValue(setting, false);
+                autoWorkPausedBySleep = true;
+                pausedAutoWorkPlugin = autoWorkPlugin;
+            }
+        }
+
+        private void ResumeAutomationAfterSleep()
+        {
+            if (schedulePausedBySleep)
+            {
+                MW.ScheduleTask.Start();
+                schedulePausedBySleep = false;
+            }
+
+            if (!autoWorkPausedBySleep || pausedAutoWorkPlugin is null)
+                return;
+
+            var pluginType = pausedAutoWorkPlugin.GetType();
+            var setting = pluginType.GetField("Set")?.GetValue(pausedAutoWorkPlugin)
+                ?? pluginType.GetProperty("Set")?.GetValue(pausedAutoWorkPlugin);
+            var enable = setting?.GetType().GetProperty("Enable");
+            if (enable is not null)
+            {
+                enable.SetValue(setting, true);
+                pluginType.GetMethod("autowork_origin", Type.EmptyTypes)?.Invoke(pausedAutoWorkPlugin, null);
+            }
+
+            autoWorkPausedBySleep = false;
+            pausedAutoWorkPlugin = null;
         }
         /// <summary>
         /// 改变困意值

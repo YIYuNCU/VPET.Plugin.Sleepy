@@ -23,11 +23,16 @@ namespace VPET.Evian.Sleep
         public winSetting(Sleep vts)
         {///前两行代码不可缺少
             InitializeComponent();
-            this.vts = vts;   
+            this.vts = vts;
+            vts.RefreshLLMAvailability();
+            var llmVisibility = vts.LLMCheck ? Visibility.Visible : Visibility.Collapsed;
+            LLMText.Visibility = llmVisibility;
+            LLMEnable.Visibility = llmVisibility;
             Mul.Text = vts.variable.GetMul().ToString();
             Mode.IsChecked = vts.Mode;
             SwitchOn.IsChecked = vts.Enable;
-            if(vts.Mode)
+            LLMEnable.IsChecked = vts.LLMEnable;
+            if (vts.Mode)
             {
                 SleepText.Visibility = Visibility.Visible;
                 SleepTime.Visibility = Visibility.Visible;
@@ -49,40 +54,33 @@ namespace VPET.Evian.Sleep
         }
         private void Save_Click(object sender, RoutedEventArgs e)
         {
-            if (Mode.IsChecked.Value != vts.Mode)
+            if ((Mode.IsChecked == true) != vts.Mode)
             {
-                vts.Mode = Mode.IsChecked.Value;
+                vts.Mode = Mode.IsChecked == true;
                 vts.MW.GameSavesData["Sleep"][(gbol)"Mode"] = vts.Mode; 
             }
             if (Mode.IsChecked == true)
             {
                 if (vts.AwakeHour.ToString() != WakeTime.Text.ToString() && WakeTime.Text.Length != 0) 
                 {
-                    vts.AwakeHour = Convert.ToDouble(WakeTime.Text);
+                    vts.AwakeHour = ParseHours(WakeTime.Text, vts.AwakeHour);
                     vts.MW.GameSavesData["Sleep"][(gdbe)"AwakeHour"] = vts.AwakeHour;
                 }
                 if (vts.SleepHour.ToString() != SleepTime.Text.ToString() && SleepTime.Text.Length != 0)
                 {
-                    vts.SleepHour = Convert.ToDouble(SleepTime.Text);
+                    vts.SleepHour = ParseHours(SleepTime.Text, vts.SleepHour);
                     vts.MW.GameSavesData["Sleep"][(gdbe)"SleepHour"] = vts.SleepHour;
                 }
             }
-            else if(Mul.Text != "")
+            else if (int.TryParse(Mul.Text, out var multiple))
             {
-                if(Math.Abs(Convert.ToInt32(Mul.Text)) <= 1)
-                {
-                    vts.variable.SetMul(1);
-                }
-                else
-                {
-                    vts.variable.SetMul(Math.Abs(Convert.ToInt32(Mul.Text)));
-                }
+                vts.variable.SetMul(Math.Max(1, Math.Abs(multiple)));
                 vts.MW.GameSavesData["Sleep"][(gint)"Multiple"] = vts.variable.GetMul();
                 vts.timepass = (0.0417 - vts.MW.GameSavesData.GameSave.Level / (1100 * 100)) * (vts.MW.GameSavesData.GameSave.StrengthMax / 100) / vts.variable.GetMul();
             }
-            if(SwitchOn.IsChecked.Value != vts.Enable)
+            if ((SwitchOn.IsChecked == true) != vts.Enable)
             {
-                vts.Enable = SwitchOn.IsChecked.Value;
+                vts.Enable = SwitchOn.IsChecked == true;
                 vts.MW.GameSavesData["Sleep"][(gbol)"Enable"] = vts.Enable;
                 if(vts.Enable)
                 {
@@ -94,6 +92,8 @@ namespace VPET.Evian.Sleep
                     vts.SleepyChange.Text = $"0.0/ht";
                 }
             }
+            vts.LLMEnable = vts.LLMCheck && LLMEnable.IsChecked == true;
+            vts.MW.GameSavesData["Sleep"][(gbol)"LLMEnable"] = vts.LLMEnable;
             Close();
         }
 
@@ -123,18 +123,25 @@ namespace VPET.Evian.Sleep
 
         private void WakeTime_TextChanged(object sender, RoutedEventArgs e)
         {
-            if(Convert.ToDouble(WakeTime.Text) < 0.17)
-            {
-                WakeTime.Text = (0.17).ToString();
-            }
+            WakeTime.Text = ParseHours(WakeTime.Text, 0.17).ToString("0.##");
         }
 
         private void SleepTime_LostFocus(object sender, RoutedEventArgs e)
         {
-            if (Convert.ToDouble(SleepTime.Text) < 0.17)
-            {
-                SleepTime.Text = (0.17).ToString();
-            }
+            SleepTime.Text = ParseHours(SleepTime.Text, 0.17).ToString("0.##");
+        }
+
+        private void LLMEnable_Click(object sender, RoutedEventArgs e)
+        {
+            if (!vts.LLMCheck) return;
+            vts.LLMEnable = LLMEnable.IsChecked == true;
+        }
+
+        private static double ParseHours(string text, double fallback)
+        {
+            return double.TryParse(text, out var value) && value >= 0.17 && value <= 24
+                ? value
+                : Math.Max(0.17, fallback);
         }
     }
 }

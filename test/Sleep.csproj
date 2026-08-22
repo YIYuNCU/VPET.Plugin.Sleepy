@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net8.0-windows</TargetFramework>
@@ -13,8 +13,15 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.CSharp" Version="4.7.0" />
-    <PackageReference Include="VPet-Simulator.Core" Version="1.1.0.25" />
-    <PackageReference Include="VPet-Simulator.Windows.Interface" Version="1.1.0.25" />
+    <PackageReference Include="VPet-Simulator.Core" Version="1.1.0.66" />
+    <PackageReference Include="VPet-Simulator.Windows.Interface" Version="1.1.0.66" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="VPetLLM">
+      <HintPath>..\..\VpetLLM\3000_VPetLLM\plugin\VPetLLM.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
   </ItemGroup>
 
 </Project>
