@@ -5,7 +5,7 @@
         xmlns:System="clr-namespace:System;assembly=mscorlib"
         xmlns:ll="clr-namespace:LinePutScript.Localization.WPF;assembly=LinePutScript.Localization.WPF"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008" xmlns:local="clr-namespace:VPET.Evian.Sleep"
-        mc:Ignorable="d" xmlns:pu="clr-namespace:Panuon.WPF.UI;assembly=Panuon.WPF.UI" Title="{ll:Str 真实睡眠设置}"
+        mc:Ignorable="d" xmlns:pu="clr-namespace:Panuon.WPF.UI;assembly=Panuon.WPF.UI" Title="{ll:Str 睡眠手环}"
         FontSize="16" ResizeMode="CanResize" WindowState="Normal" SizeToContent="WidthAndHeight" MinWidth="180" MinHeight="150"
         Background="{DynamicResource PrimaryLighter}" Closed="Window_Closed" HorizontalAlignment="Center" VerticalAlignment="Center">
     <Window.Resources>
@@ -25,7 +25,12 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="40" />
         </Grid.RowDefinitions>
-        <TextBlock HorizontalAlignment="Left" Margin="10,35,0,0" Grid.Row="1" TextWrapping="Wrap" VerticalAlignment="Top" RenderTransformOrigin="0.363,0.437"/>
+        <StackPanel Grid.Row="0" Grid.ColumnSpan="4" Margin="10,10,10,0" Width="300">
+            <TextBlock x:Name="StatusText" TextWrapping="Wrap" TextAlignment="Center" FontSize="13.5"
+                       Foreground="{DynamicResource DARKPrimaryDark}"/>
+            <ProgressBar x:Name="StatusBar" Height="14" Margin="0,8,0,0" Minimum="0" Maximum="100"
+                         Background="#EEEEEE" BorderBrush="#BCBCBC" BorderThickness="1"/>
+        </StackPanel>
         <TextBlock x:Name="LLMText" Text="{ll:Str VPetLLM支持}" Grid.Row="2" Grid.Column="0" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="10"/>
         <pu:Switch Name="LLMEnable" BorderBrush="{DynamicResource DARKPrimaryDark}"
             CheckedBackground="{DynamicResource DARKPrimary}" CheckedBorderBrush="{DynamicResource DARKPrimary}"
