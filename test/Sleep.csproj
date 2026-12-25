@@ -26,7 +26,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\VPet.TravelPet.Interface\VPet.TravelPet.Interface.csproj">
-      <Private>true</Private>
+      <Private>false</Private>
     </ProjectReference>
   </ItemGroup>
 
