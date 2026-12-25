@@ -374,7 +374,7 @@ namespace VPET.Evian.Sleep
             SynchronizeAutomationForSleep();
             Punish();
             RefreshTravelPhoneApp();
-            winSetting?.RefreshSleepStatus();
+            winBand?.RefreshSleepStatus();
         }
         private void Punish()
         {
@@ -502,6 +502,7 @@ namespace VPET.Evian.Sleep
             return await llmPlugin.SendChat(prompt).ConfigureAwait(false);
         }
         public winSetting? winSetting;
+        public winSleepBand? winBand;
         public override void Setting()
         {
             if (winSetting == null)
@@ -511,8 +512,28 @@ namespace VPET.Evian.Sleep
             }
             else
             {
+                if (winSetting.WindowState == WindowState.Minimized)
+                    winSetting.WindowState = WindowState.Normal;
+                winSetting.Activate();
                 winSetting.Topmost = true;
+                winSetting.Topmost = false;
             }
+        }
+
+        internal void OpenSleepBandPage()
+        {
+            if (winBand == null)
+            {
+                winBand = new winSleepBand(this);
+                winBand.Show();
+                return;
+            }
+            winBand.RefreshSleepStatus();
+            if (winBand.WindowState == WindowState.Minimized)
+                winBand.WindowState = WindowState.Normal;
+            winBand.Activate();
+            winBand.Topmost = true;
+            winBand.Topmost = false;
         }
         /// <summary>
         /// 改变UI进度条
@@ -1019,7 +1040,7 @@ namespace VPET.Evian.Sleep
             {
                 var description = GetTravelPhoneDescription();
                 var badgeText = GetTravelPhoneBadge();
-                travelIntegration.RefreshPhoneApp(description, badgeText, Enable, Setting);
+                travelIntegration.RefreshPhoneApp(description, badgeText, Enable, OpenSleepBandPage);
             }
             catch (Exception ex)
             {
