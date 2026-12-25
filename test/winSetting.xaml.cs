@@ -1,4 +1,4 @@
-﻿using LinePutScript.Converter;
+using LinePutScript.Converter;
 using LinePutScript.Localization.WPF;
 using System;
 using System.IO;
@@ -46,6 +46,15 @@ namespace VPET.Evian.Sleep
                 Mul.Visibility = Visibility.Visible;
                 MulText.Visibility = Visibility.Visible;
             }
+            RefreshSleepStatus();
+        }
+
+        internal void RefreshSleepStatus()
+        {
+            if (vts is null)
+                return;
+            StatusBar.Value = Math.Clamp(vts.CurrentSleepiness, 0, 100);
+            StatusText.Text = vts.GetTravelPhoneDescription();
         }
 
         private void Window_Closed(object sender, EventArgs e)
@@ -84,6 +93,7 @@ namespace VPET.Evian.Sleep
                 vts.MW.GameSavesData["Sleep"][(gbol)"Enable"] = vts.Enable;
                 if(vts.Enable)
                 {
+                    vts.ResetTimerClock();
                     vts.mUItimer.Start();
                 }
                 else
@@ -94,6 +104,7 @@ namespace VPET.Evian.Sleep
             }
             vts.LLMEnable = vts.LLMCheck && LLMEnable.IsChecked == true;
             vts.MW.GameSavesData["Sleep"][(gbol)"LLMEnable"] = vts.LLMEnable;
+            vts.RefreshTravelPhoneApp();
             Close();
         }
 

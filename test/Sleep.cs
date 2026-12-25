@@ -1,4 +1,4 @@
-﻿using LinePutScript;
+using LinePutScript;
 using LinePutScript.Localization.WPF;
 using Panuon.WPF.UI;
 using System;
@@ -135,7 +135,7 @@ namespace VPET.Evian.Sleep
         private long TextNum = 300;
         private long ERRNUM = 200;
         private bool SleepErrState = false;
-        private State nstate = State.Sleep;
+        private State nstate = State.NSleepy;
         private long sleeperr = -1;
         private long nsleeperr = -1;
         public bool Mode = false;
@@ -156,6 +156,9 @@ namespace VPET.Evian.Sleep
         private bool schedulePausedBySleep;
         private bool autoWorkPausedBySleep;
         private MainPlugin? pausedAutoWorkPlugin;
+        private readonly TravelPetIntegration travelIntegration;
+        private const double MaxElapsedSeconds = 15;
+        private int phoneRefreshQueued;
         /// <summary>
         /// 文本文档
         /// </summary>
@@ -164,6 +167,38 @@ namespace VPET.Evian.Sleep
         public Sleep(IMainWindow mainwin) : base(mainwin)
 #pragma warning restore CS8618 // 在退出构造函数时，不可为 null 的字段必须包含非 null 值。请考虑声明为可以为 null。
         {
+            travelIntegration = new TravelPetIntegration(
+                () => MW.DynamicResources.TryGetValue(TravelPetIntegration.DynamicResourceKey, out var resource)
+                    ? resource
+                    : null,
+                () => MW.GameSavesData);
+            travelIntegration.Changed += OnTravelStateChanged;
+        }
+
+        private void OnTravelStateChanged()
+        {
+            try
+            {
+                var dispatcher = MW?.Dispatcher;
+                if (dispatcher is null || dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+                    return;
+                if (dispatcher.CheckAccess())
+                {
+                    RefreshTravelPhoneApp();
+                    return;
+                }
+                if (Interlocked.Exchange(ref phoneRefreshQueued, 1) == 1)
+                    return;
+                dispatcher.BeginInvoke(new Action(() =>
+                {
+                    Interlocked.Exchange(ref phoneRefreshQueued, 0);
+                    RefreshTravelPhoneApp();
+                }));
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.WriteLine($"Sleep: 处理旅行状态变化失败：{ex.Message}");
+            }
         }
         /// <summary>
         /// 当桌宠开启，加载mod的时候会调用这个函数
@@ -245,21 +280,47 @@ namespace VPET.Evian.Sleep
             {
                 mUItimer.Start();
             }
-            if(Value < 0)
+            if (double.IsNaN(Value) || double.IsInfinity(Value))
             {
                 Value = 5;
+            }
+            else if (Value < 0)
+            {
+                Value = 5;
+            }
+            else if (Value > 100)
+            {
+                Value = 100;
             }
             variable.SetNow((1 - Value / 100) * variable.GetSM());
             LastValue = Value;
             lastUpdateUtc = DateTime.UtcNow;
             mmain = MW.Main;
             MW.Event_TakeItem += MTakeItemEvent;
+            RefreshTravelPhoneApp();
             ///base.LoadPlugin();
         }
 
         public override void GameLoaded()
         {
+            lastUpdateUtc = DateTime.UtcNow;
             RefreshLLMAvailability();
+            RefreshTravelPhoneApp();
+        }
+
+        public override void Save()
+        {
+            if (MW?.GameSavesData is null)
+                return;
+            variable.SetSM(MW.GameSavesData.GameSave.StrengthMax);
+            variable.SetNow((1 - Value / 100) * variable.GetSM());
+            MW.GameSavesData["Sleep"][(gdbe)"Value"] = Value;
+            MW.GameSavesData["Sleep"][(gdbe)"StrengthNow"] = variable.GetNow();
+        }
+
+        internal void ResetTimerClock()
+        {
+            lastUpdateUtc = DateTime.UtcNow;
         }
 
         public void RefreshLLMAvailability()
@@ -297,7 +358,7 @@ namespace VPET.Evian.Sleep
             var now = DateTime.UtcNow;
             var elapsedSeconds = (now - lastUpdateUtc).TotalSeconds;
             lastUpdateUtc = now;
-            if (elapsedSeconds <= 0 || elapsedSeconds > 300)
+            if (elapsedSeconds <= 0 || elapsedSeconds > MaxElapsedSeconds)
                 elapsedSeconds = 5;
             if(Mode)
             {
@@ -305,12 +366,14 @@ namespace VPET.Evian.Sleep
             }
             else
             {
-                ChangeStrength(mmain);
+                ChangeStrength(mmain, elapsedSeconds);
             }
             SleepyChangeUI(mmain);
             StrengthFunctionUI(mmain);
             SynchronizeAutomationForSleep();
             Punish();
+            RefreshTravelPhoneApp();
+            winSetting?.RefreshSleepStatus();
         }
         private void Punish()
         {
@@ -413,8 +476,6 @@ namespace VPET.Evian.Sleep
                 }
 
                 var response = await RequestVPetLLMResponseAsync(state).ConfigureAwait(false);
-                if (string.IsNullOrWhiteSpace(response) || response.StartsWith("Error:", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException($"VPetLLM 返回异常结果：{response ?? "<null>"}");
             }
             catch
             {
@@ -534,36 +595,40 @@ namespace VPET.Evian.Sleep
             }
             var elapsedHours = elapsedSeconds / 3600.0;
             var delnum = 0.0;
-            if (MW.Main.State == Main.WorkingState.Nomal)
+            var awakeHour = Math.Max(0.01, AwakeHour);
+            var sleepHour = Math.Max(0.01, SleepHour);
+            var effectiveSleepHour = Math.Max(0.01, sleepHour * travelIntegration.SleepHourFactor);
+            if (MW.Main.State == Main.WorkingState.Nomal || MW.Main.State == Main.WorkingState.Travel)
             {
-                delnum = 100 * elapsedHours / AwakeHour;
+                delnum = 100 * elapsedHours / awakeHour;
             }
             else if (MW.Main.State == Main.WorkingState.Sleep)
             {
-                delnum = -100 * elapsedHours / SleepHour;
+                delnum = -100 * elapsedHours / effectiveSleepHour;
             }
             else if (MW.Main.State == Main.WorkingState.Work && MW.Main.NowWork.Type != GraphHelper.Work.WorkType.Play)
             {
                 var SCWork = 1.0 * (Math.Abs(MW.Main.NowWork.Feeling) + MW.Main.NowWork.StrengthDrink + MW.Main.NowWork.StrengthFood) / 3;
-                SCWork *= 100 * elapsedHours / AwakeHour / 600;
-                delnum = SCWork + 100 * elapsedHours / AwakeHour;
+                SCWork *= 100 * elapsedHours / awakeHour / 600;
+                delnum = SCWork + 100 * elapsedHours / awakeHour;
             }
             else if (MW.Main.State == Main.WorkingState.Work && MW.Main.NowWork.Type == GraphHelper.Work.WorkType.Play)
             {
                 var SCWork = 1.0 * (-Math.Abs(MW.Main.NowWork.Feeling) + MW.Main.NowWork.StrengthDrink + MW.Main.NowWork.StrengthFood) / 3;
-                SCWork *= 100 * elapsedHours / AwakeHour / 600;
-                delnum = SCWork + 100 * elapsedHours / AwakeHour;
+                SCWork *= 100 * elapsedHours / awakeHour / 600;
+                delnum = SCWork + 100 * elapsedHours / awakeHour;
             }
             if (MW.Main.State == Main.WorkingState.Sleep)
             {
-                delnum += FoodChange * elapsedHours / 160 / SleepHour;
-                FoodChange -= FoodChange * elapsedHours / 480 / SleepHour;
+                delnum += FoodChange * elapsedHours / 160 / effectiveSleepHour;
+                FoodChange -= FoodChange * elapsedHours / 480 / effectiveSleepHour;
             }
             else
             {
-                delnum -= FoodChange * elapsedHours / 32 / AwakeHour;
-                FoodChange -= FoodChange * elapsedHours / 96 / AwakeHour;
+                delnum -= FoodChange * elapsedHours / 32 / awakeHour;
+                FoodChange -= FoodChange * elapsedHours / 96 / awakeHour;
             }
+            FoodChange = Math.Max(0, FoodChange);
             Value += delnum;
             if(Value < 0)
             {
@@ -571,48 +636,61 @@ namespace VPET.Evian.Sleep
             }    
             else if(Value > 100)
             {
-                Value = 95;
+                Value = 100;
             }
+            variable.SetSM(MW.GameSavesData.GameSave.StrengthMax);
+            variable.SetNow((1 - Value / 100) * variable.GetSM());
             MW.GameSavesData["Sleep"][(gdbe)"Value"] = Value;
         }
-        private void ChangeStrength(Main main)
+        private void ChangeStrength(Main main, double elapsedSeconds)
         {
             if (!MW.Core.Controller.EnableFunction)
             {
                 return;
             }
-            variable.SetSM(MW.GameSavesData.GameSave.StrengthMax);
+            var save = MW.GameSavesData.GameSave;
+            var strengthMax = Math.Max(1, save.StrengthMax);
+            variable.SetSM(strengthMax);
+            // 经典模式的困意值直接以百分比为准，不再和可能被 Buff 改变的 StrengthMax 绑定，
+            // 避免读档后 StrengthMax 变化导致困意值凭空放大。
+            var tickScale = Math.Clamp(elapsedSeconds / 5.0, 0.0, MaxElapsedSeconds / 5.0);
+            var multiple = Math.Max(1, variable.GetMul());
+            var baseFactor = Math.Max(0.0001, 0.0417 - save.Level / 110000.0) / multiple;
             Random random = new Random(DateTime.Now.Millisecond);
             var ransub = 1.0 * ((double)random.Next() % 5 - 2.5) / 100;
-            if (MW.Main.State == Main.WorkingState.Nomal)
+            var delta = 0.0;
+            if (MW.Main.State == Main.WorkingState.Nomal || MW.Main.State == Main.WorkingState.Travel)
             {
-                StrengthChange(-timepass * (1 + ransub));
+                delta += baseFactor * (1 + ransub);
             }
             else if (MW.Main.State == Main.WorkingState.Sleep)
             {
-                StrengthChange(5 * timepass * (1 + ransub));
+                delta -= 5 * baseFactor * (1 + ransub);
             }
             else if (MW.Main.State == Main.WorkingState.Work && MW.Main.NowWork.Type != GraphHelper.Work.WorkType.Play)
             {
                 var SCWork = 1.0 * (Math.Abs(MW.Main.NowWork.Feeling) + MW.Main.NowWork.StrengthDrink + MW.Main.NowWork.StrengthFood) / 3;
-                StrengthChange(-(timepass * (1 + ransub) + SCWork * worlvalue));
+                delta += baseFactor * (1 + ransub) + SCWork * worlvalue * 100 / strengthMax;
             }
             else if (MW.Main.State == Main.WorkingState.Work && MW.Main.NowWork.Type == GraphHelper.Work.WorkType.Play)
             {
                 var SCWork = 1.0 * (-Math.Abs(MW.Main.NowWork.Feeling) + MW.Main.NowWork.StrengthDrink + MW.Main.NowWork.StrengthFood) / 3;
-                StrengthChange(-(timepass * (1 + ransub) + SCWork * worlvalue));
+                delta += baseFactor * (1 + ransub) + SCWork * worlvalue * 100 / strengthMax;
             }
             if (MW.Main.State == Main.WorkingState.Sleep)
             {
-                StrengthChange(-FoodChange / 16 / 5 / variable.GetMul());
-                FoodChange -= FoodChange / 80 / 5 / variable.GetMul();
+                delta += FoodChange / 16 / 5 / multiple / strengthMax * 100;
+                FoodChange -= FoodChange / 80 / 5 / multiple * tickScale;
             }
             else
             {
-                StrengthChange((FoodChange / 16) / variable.GetMul());
-                FoodChange -= (FoodChange / 80) / variable.GetMul();
+                delta -= FoodChange / 16 / multiple / strengthMax * 100;
+                FoodChange -= FoodChange / 80 / multiple * tickScale;
             }
-            Value = 100 - variable.GetNow() / variable.GetSM() * 100;
+            FoodChange = Math.Max(0, FoodChange);
+            Value = Math.Clamp(Value + delta * tickScale, 0, 100);
+            timepass = baseFactor * strengthMax / 100;
+            variable.SetNow((1 - Value / 100) * strengthMax);
             MW.GameSavesData["Sleep"][(gdbe)"Value"] = Value;
         }
         /// <summary>
@@ -661,6 +739,9 @@ namespace VPET.Evian.Sleep
 
         private void ResumeAutomationAfterSleep()
         {
+            if (travelIntegration.IsTravelRunning)
+                return;
+
             if (schedulePausedBySleep)
             {
                 MW.ScheduleTask.Start();
@@ -835,6 +916,7 @@ namespace VPET.Evian.Sleep
                 MW.Main.Say(msleepless[rand % msleepless.Count].Text);
                 MW.Main.State = Main.WorkingState.Nomal;
                 MW.Main.DisplayCEndtoNomal("sleep");
+                travelIntegration.ResumeAfterSleep();
                 return;
             }
             else if(SleepErrState == true)
@@ -845,6 +927,8 @@ namespace VPET.Evian.Sleep
             {
                 if(MW.Main.State != Main.WorkingState.Work && MW.Main.State != Main.WorkingState.Sleep) 
                 {
+                    if (!travelIntegration.TryPrepareSleep())
+                        return;
                     sleeperr += 1;
                     if (sleeperr >= 3)
                     {
@@ -866,6 +950,8 @@ namespace VPET.Evian.Sleep
             {
                 if(MW.Main.State != Main.WorkingState.Sleep) 
                 {
+                    if (!travelIntegration.TryPrepareSleep())
+                        return;
                     sleeperr += 1;
                     if (MW.Main.State == Main.WorkingState.Work)
                     {
@@ -895,6 +981,7 @@ namespace VPET.Evian.Sleep
                     var rand = random.Next();
                     MW.Main.State = Main.WorkingState.Nomal;
                     MW.Main.DisplayCEndtoNomal("sleep");
+                    travelIntegration.ResumeAfterSleep();
                     nstate = State.NSleepy;
                     if (moversleep.Count <= 0) return;
                     if(nsleeperr > 0) MW.Main.Say(moversleep[rand % moversleep.Count].Text);
@@ -912,13 +999,83 @@ namespace VPET.Evian.Sleep
                         if (nsleeperr > 0) MW.Main.Say(moversleep[rand % moversleep.Count].Text);
                         MW.Main.State = Main.WorkingState.Nomal;
                         MW.Main.DisplayCEndtoNomal("sleep");
+                        travelIntegration.ResumeAfterSleep();
                         nstate = State.LSleepy;
                     }
                 }
             }
         }
 
+        public override void EndGame()
+        {
+            mUItimer?.Stop();
+            travelIntegration.Reset();
+        }
+
+        internal void RefreshTravelPhoneApp()
+        {
+            try
+            {
+                var description = GetTravelPhoneDescription();
+                var badgeText = GetTravelPhoneBadge();
+                travelIntegration.RefreshPhoneApp(description, badgeText, Enable, Setting);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.WriteLine($"Sleep: 刷新旅行手机失败：{ex.Message}");
+            }
+        }
+
+        internal string GetTravelPhoneDescription()
+            => BuildTravelPhoneDescription(travelIntegration.GetStatusSnapshot());
+
+        internal double CurrentSleepiness => Value;
+
+        private string BuildTravelPhoneDescription(SleepTravelStatus? status)
+        {
+            if (!Enable)
+                return "睡眠已关闭（点击打开设置）".Translate();
+
+            var text = "困意值 {0:0}%".Translate(Value);
+            if (MW.Main.State == Main.WorkingState.Sleep)
+            {
+                text = "正在睡觉".Translate() + " · " + text;
+                if (travelIntegration.IsPausedBySleep)
+                    text += " · " + "旅行已暂停".Translate();
+                if (Mode)
+                {
+                    var remainingHours = Math.Max(0, Value) * SleepHour * travelIntegration.SleepHourFactor / 100.0;
+                    text += " · " + "预计还需约 {0:0.0} 小时".Translate(remainingHours);
+                    if (travelIntegration.CampQualityTier > 0)
+                        text += " · " + "露营安睡".Translate();
+                }
+            }
+            else if (status?.Phase == SleepTravelPhase.Travelling)
+            {
+                if (status.IsPaused)
+                    text += " · " + "旅行暂停中".Translate();
+                else
+                    text += " · " + "旅行中".Translate() + " · " + "到点会先暂停旅行再睡".Translate();
+            }
+            else if (status is null)
+            {
+                text += " · " + "旅行状态未就绪".Translate();
+            }
+
+            if (FoodChange >= 1)
+                text += " · " + "功能饮料 ×{0:0.#}".Translate(FoodChange);
+            return text;
+        }
+
+        private string? GetTravelPhoneBadge()
+        {
+            if (!Enable)
+                return null;
+            if (MW.Main.State == Main.WorkingState.Sleep || nstate >= State.HSleepy)
+                return "";
+            return null;
+        }
+
 
     }
 }
-
