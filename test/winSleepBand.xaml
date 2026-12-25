@@ -1,0 +1,77 @@
+<Window x:Class="VPET.Evian.Sleep.winSleepBand"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ll="clr-namespace:LinePutScript.Localization.WPF;assembly=LinePutScript.Localization.WPF"
+        Title="{ll:Str 睡眠手环}" Width="338" SizeToContent="Height"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize"
+        ShowInTaskbar="False" WindowStartupLocation="CenterScreen"
+        FontFamily="Microsoft YaHei UI"
+        MouseLeftButtonDown="Window_MouseLeftButtonDown" Closed="Window_Closed">
+    <Grid Margin="14">
+        <Border CornerRadius="38" BorderBrush="#566FA8" BorderThickness="1.5" Padding="22,15,22,18">
+            <Border.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                    <GradientStop Color="#0E1626" Offset="0"/>
+                    <GradientStop Color="#1B2A48" Offset="0.55"/>
+                    <GradientStop Color="#273C66" Offset="1"/>
+                </LinearGradientBrush>
+            </Border.Background>
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.45" Color="#040812"/>
+            </Border.Effect>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <DockPanel Grid.Row="0">
+                    <Button DockPanel.Dock="Right" Content="&#x2715;" Width="26" Height="26" Padding="0"
+                            Background="#1FFFFFFF" Foreground="#BFD4F5" BorderThickness="0" Cursor="Hand"
+                            FontSize="12" Click="Close_Click"/>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Width="24" Height="24" CornerRadius="12" Background="#2D9CFF">
+                            <TextBlock Text="Z" Foreground="#FFFFFF" FontSize="14" FontWeight="Bold"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock Text="{ll:Str 睡眠手环}" Foreground="#DCEBFF" FontSize="13"
+                                   FontWeight="SemiBold" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                    </StackPanel>
+                </DockPanel>
+
+                <TextBlock x:Name="StatusText" Grid.Row="1" Foreground="#F4F9FF" FontSize="15"
+                           FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Center"
+                           MinHeight="44" Margin="0,18,0,12"/>
+
+                <ProgressBar x:Name="StatusBar" Grid.Row="2" Height="16" Minimum="0" Maximum="100"
+                             BorderThickness="0" Background="#17243F">
+                    <ProgressBar.Foreground>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#4AD6FF" Offset="0"/>
+                            <GradientStop Color="#6E7BFF" Offset="1"/>
+                        </LinearGradientBrush>
+                    </ProgressBar.Foreground>
+                    <ProgressBar.Template>
+                        <ControlTemplate TargetType="ProgressBar">
+                            <Grid>
+                                <Border x:Name="PART_Track" CornerRadius="8" Background="{TemplateBinding Background}"
+                                        BorderBrush="#31466F" BorderThickness="1"/>
+                                <Border x:Name="PART_Indicator" HorizontalAlignment="Left" CornerRadius="8"
+                                        Background="{TemplateBinding Foreground}"/>
+                            </Grid>
+                        </ControlTemplate>
+                    </ProgressBar.Template>
+                </ProgressBar>
+
+                <DockPanel Grid.Row="3" Margin="0,14,0,0" LastChildFill="False">
+                    <TextBlock x:Name="PercentText" Foreground="#8FD9FF" FontSize="12" FontWeight="Bold"
+                               Typography.NumeralAlignment="Tabular"/>
+                    <TextBlock DockPanel.Dock="Right" Text="SLEEP BAND" Foreground="#6E88B8"
+                               FontSize="10" FontWeight="SemiBold"/>
+                </DockPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

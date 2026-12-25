@@ -46,15 +46,6 @@ namespace VPET.Evian.Sleep
                 Mul.Visibility = Visibility.Visible;
                 MulText.Visibility = Visibility.Visible;
             }
-            RefreshSleepStatus();
-        }
-
-        internal void RefreshSleepStatus()
-        {
-            if (vts is null)
-                return;
-            StatusBar.Value = Math.Clamp(vts.CurrentSleepiness, 0, 100);
-            StatusText.Text = vts.GetTravelPhoneDescription();
         }
 
         private void Window_Closed(object sender, EventArgs e)
